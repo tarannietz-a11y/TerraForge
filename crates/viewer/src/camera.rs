@@ -31,7 +31,7 @@ impl OrbitCamera {
     pub fn orbit(&mut self, dx: f64, dy: f64) {
         self.yaw -= dx as f32 * 0.008;
 
-        self.pitch = (self.pitch - dy as f32 * 0.008).clamp(-1.45, 1.45);
+        self.pitch = (self.pitch + dy as f32 * 0.008).clamp(-1.45, 1.45);
     }
 
     pub fn zoom(&mut self, delta: f32) {
