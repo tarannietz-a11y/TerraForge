@@ -440,9 +440,9 @@ fn draw_topbar(
 
                 ui.add(egui::Slider::new(&mut settings.light_position[0], 8.0..=-8.0).text("X"));
 
-                ui.add(egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0).text("Y"));
+                ui.add(egui::Slider::new(&mut settings.light_position[1], 8.0..=-8.0).text("Y"));
 
-                ui.add(egui::Slider::new(&mut settings.light_position[2], -8.0..=8.0).text("Z"));
+                ui.add(egui::Slider::new(&mut settings.light_position[2], 8.0..=-8.0).text("Z"));
             });
 
             // TEXTURES
