@@ -46,7 +46,6 @@ pub struct SceneObject {
     pub transform: Mat4,
     pub color: CubeColor,
     pub visible: bool,
-    pub auto_rotate: bool,
 }
 
 impl SceneObject {
@@ -57,7 +56,6 @@ impl SceneObject {
             transform: Mat4::IDENTITY,
             color: CubeColor::Blue,
             visible: true,
-            auto_rotate: true,
         }
     }
 }
