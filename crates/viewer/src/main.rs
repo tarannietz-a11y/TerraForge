@@ -1,5 +1,6 @@
 mod camera;
 mod renderer;
+mod scene;
 
 use std::{
     sync::Arc,
@@ -18,7 +19,8 @@ use terraforge_world_core::{ChunkCoord, WorldPosition, WorldSeed};
 
 use camera::OrbitCamera;
 
-use renderer::{CubeColor, FrameInput, Renderer, SceneSettings};
+use renderer::{FrameInput, Renderer, SceneSettings};
+use scene::{CubeColor, Scene};
 
 // ==================================================
 // APPLICATION
@@ -34,7 +36,7 @@ struct App {
     camera: OrbitCamera,
     settings: SceneSettings,
 
-    cube_color: CubeColor,
+    scene: Scene,
     rotating: bool,
 
     orbit_dragging: bool,
@@ -48,6 +50,27 @@ impl Default for App {
         let egui_ctx = egui::Context::default();
         egui_ctx.set_visuals(egui::Visuals::dark());
 
+        // Explicit font sizes improve readability on high-DPI displays.
+        let mut style = (*egui_ctx.style()).clone();
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(16.0),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::proportional(15.0),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::proportional(20.0),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Small,
+            egui::FontId::proportional(13.0),
+        );
+        style.spacing.slider_width = 160.0;
+        egui_ctx.set_style(style);
+
         Self {
             window: None,
             renderer: None,
@@ -58,7 +81,7 @@ impl Default for App {
             camera: OrbitCamera::default(),
             settings: SceneSettings::default(),
 
-            cube_color: CubeColor::Blue,
+            scene: Scene::playground(),
             rotating: true,
 
             orbit_dragging: false,
@@ -303,7 +326,7 @@ impl App {
                 ui,
                 &mut self.camera,
                 &mut self.settings,
-                &mut self.cube_color,
+                &mut self.scene,
                 &mut self.rotating,
             );
         });
@@ -333,7 +356,7 @@ impl App {
                 FrameInput {
                     camera: &self.camera,
                     settings: &self.settings,
-                    cube_color: self.cube_color,
+                    scene: &self.scene,
 
                     rotating: self.rotating,
                     elapsed_seconds: elapsed,
@@ -357,7 +380,7 @@ fn draw_topbar(
     camera: &mut OrbitCamera,
     settings: &mut SceneSettings,
 
-    cube_color: &mut CubeColor,
+    scene: &mut Scene,
     rotating: &mut bool,
 ) {
     // egui 0.38 uses Panel instead of TopBottomPanel.
@@ -367,24 +390,23 @@ fn draw_topbar(
 
             ui.separator();
 
-            // OBJECT COLOR
+            // ACTIVE SCENE OBJECT MATERIAL
             ui.label("Objekt:");
 
-            egui::ComboBox::from_id_salt("cube_color")
-                .selected_text(cube_color.label())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(cube_color, CubeColor::Blue, "Blau");
-
-                    ui.selectable_value(cube_color, CubeColor::Red, "Rot");
-
-                    ui.selectable_value(cube_color, CubeColor::Green, "Grün");
-
-                    ui.selectable_value(cube_color, CubeColor::Gold, "Gold");
-
-                    ui.selectable_value(cube_color, CubeColor::Violet, "Violett");
-
-                    ui.selectable_value(cube_color, CubeColor::White, "Weiß");
-                });
+            if let Some(object) = scene.first_object_mut() {
+                egui::ComboBox::from_id_salt("cube_color")
+                    .selected_text(object.color.label())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut object.color, CubeColor::Blue, "Blau");
+                        ui.selectable_value(&mut object.color, CubeColor::Red, "Rot");
+                        ui.selectable_value(&mut object.color, CubeColor::Green, "Grün");
+                        ui.selectable_value(&mut object.color, CubeColor::Gold, "Gold");
+                        ui.selectable_value(&mut object.color, CubeColor::Violet, "Violett");
+                        ui.selectable_value(&mut object.color, CubeColor::White, "Weiß");
+                    });
+            } else {
+                ui.label("Keine Szeneobjekte");
+            }
 
             ui.separator();
 
@@ -396,7 +418,7 @@ fn draw_topbar(
 
                 ui.separator();
 
-                ui.add(egui::Slider::new(&mut camera.fov_degrees, 25.0..=90.0).text("Sichtfeld"));
+                ui.add(egui::Slider::new(&mut camera.fov_degrees, 90.0..=25.0).text("Sichtfeld"));
 
                 ui.separator();
 
@@ -409,14 +431,14 @@ fn draw_topbar(
                 ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
 
                 ui.add(
-                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0).text("Intensität"),
+                    egui::Slider::new(&mut settings.light_intensity, 8.0..=0.0).text("Intensität"),
                 );
 
                 ui.separator();
 
                 ui.label("Lichtposition");
 
-                ui.add(egui::Slider::new(&mut settings.light_position[0], -8.0..=8.0).text("X"));
+                ui.add(egui::Slider::new(&mut settings.light_position[0], 8.0..=-8.0).text("X"));
 
                 ui.add(egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0).text("Y"));
 
@@ -429,7 +451,7 @@ fn draw_topbar(
 
                 if settings.checker_texture {
                     ui.add(
-                        egui::Slider::new(&mut settings.checker_scale, 2.0..=16.0).text("Kacheln"),
+                        egui::Slider::new(&mut settings.checker_scale, 16.0..=2.0).text("Kacheln"),
                     );
                 }
 
