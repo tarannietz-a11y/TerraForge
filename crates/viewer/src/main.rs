@@ -51,25 +51,25 @@ impl Default for App {
         egui_ctx.set_visuals(egui::Visuals::dark());
 
         // Explicit font sizes improve readability on high-DPI displays.
-        let mut style = (*egui_ctx.style()).clone();
-        style.text_styles.insert(
-            egui::TextStyle::Body,
-            egui::FontId::proportional(16.0),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Button,
-            egui::FontId::proportional(15.0),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Heading,
-            egui::FontId::proportional(20.0),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Small,
-            egui::FontId::proportional(13.0),
-        );
-        style.spacing.slider_width = 160.0;
-        egui_ctx.set_style(style);
+        egui_ctx.global_style_mut(|style| {
+            style.text_styles.insert(
+                egui::TextStyle::Body,
+                egui::FontId::proportional(16.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Button,
+                egui::FontId::proportional(15.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::proportional(20.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Small,
+                egui::FontId::proportional(13.0),
+            );
+            style.spacing.slider_width = 160.0;
+        });
 
         Self {
             window: None,
