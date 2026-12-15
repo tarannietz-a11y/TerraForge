@@ -7,7 +7,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
     camera::OrbitCamera,
-    scene::{CubeColor, PrimitiveMesh, Scene},
+    scene::{PrimitiveMesh, Scene},
 };
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
