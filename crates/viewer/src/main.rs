@@ -220,7 +220,20 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
-                println!("[TerraForge] Shutdown.");
+                println!("[TerraForge] Shutdown requested.");
+
+                // Release UI state first, then GPU resources, then the window.
+                // Keep the event loop alive throughout native resource teardown.
+                self.egui_state.take();
+                println!("[TerraForge] GUI integration released.");
+
+                self.renderer.take();
+                println!("[TerraForge] Renderer released.");
+
+                self.window.take();
+                println!("[TerraForge] Window released.");
+
+                println!("[TerraForge] Shutdown complete.");
                 event_loop.exit();
             }
 
