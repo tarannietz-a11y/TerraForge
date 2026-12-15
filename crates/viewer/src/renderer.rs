@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
@@ -49,9 +48,6 @@ pub struct FrameInput<'a> {
     pub camera: &'a OrbitCamera,
     pub settings: &'a SceneSettings,
     pub scene: &'a Scene,
-
-    pub rotating: bool,
-    pub elapsed_seconds: f32,
 
     pub paint_jobs: &'a [egui::epaint::ClippedPrimitive],
 
@@ -476,8 +472,6 @@ impl Renderer {
             camera,
             settings,
             scene,
-            rotating,
-            elapsed_seconds,
             paint_jobs,
             screen_descriptor,
             mut textures_delta,
@@ -545,21 +539,9 @@ impl Renderer {
             .filter(|object| object.visible)
             .take(MAX_SCENE_OBJECTS)
         {
-            let angle = if rotating && object.auto_rotate {
-                elapsed_seconds * 0.8
-            } else {
-                0.0
-            };
-
-            let rotation =
-                Mat4::from_rotation_y(angle)
-                * Mat4::from_rotation_x(angle * 0.55);
-
-            let model = object.transform * rotation;
-
             let globals = Globals {
                 view_proj: view_proj.to_cols_array_2d(),
-                model: model.to_cols_array_2d(),
+                model: object.transform.to_cols_array_2d(),
                 base_color: object.color.rgba(),
 
                 camera_pos: [
