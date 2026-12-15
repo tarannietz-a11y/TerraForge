@@ -455,7 +455,7 @@ fn draw_topbar(
                 ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
 
                 ui.add(
-                    egui::Slider::new(&mut settings.light_intensity, 8.0..=0.0).text("Intensität"),
+                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0).text("Intensität"),
                 );
 
                 ui.separator();
