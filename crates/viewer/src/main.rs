@@ -1,0 +1,451 @@
+mod camera;
+mod renderer;
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::{Window, WindowId},
+};
+
+use terraforge_world_core::{ChunkCoord, WorldPosition, WorldSeed};
+
+use camera::OrbitCamera;
+
+use renderer::{CubeColor, FrameInput, Renderer, SceneSettings};
+
+// ==================================================
+// APPLICATION
+// ==================================================
+
+struct App {
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+
+    egui_ctx: egui::Context,
+    egui_state: Option<egui_winit::State>,
+
+    camera: OrbitCamera,
+    settings: SceneSettings,
+
+    cube_color: CubeColor,
+    rotating: bool,
+
+    orbit_dragging: bool,
+    last_cursor: Option<(f64, f64)>,
+
+    start_time: Instant,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        let egui_ctx = egui::Context::default();
+        egui_ctx.set_visuals(egui::Visuals::dark());
+
+        Self {
+            window: None,
+            renderer: None,
+
+            egui_ctx,
+            egui_state: None,
+
+            camera: OrbitCamera::default(),
+            settings: SceneSettings::default(),
+
+            cube_color: CubeColor::Blue,
+            rotating: true,
+
+            orbit_dragging: false,
+            last_cursor: None,
+
+            start_time: Instant::now(),
+        }
+    }
+}
+
+// ==================================================
+// MAIN
+// ==================================================
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("==============================");
+    println!("       TERRAFORGE 0.1.0");
+    println!("       3D PLAYGROUND");
+    println!("==============================");
+
+    // World Core test initialization
+    let seed = WorldSeed::new(42);
+
+    let origin_chunk = ChunkCoord::from_position(WorldPosition::new(0.0, 0.0), 256.0)
+        .expect("Origin must be valid");
+
+    println!("World Seed: {}", seed.value());
+
+    println!("Origin Chunk: {}, {}", origin_chunk.x, origin_chunk.z);
+
+    // Window event loop
+    let event_loop = EventLoop::new()?;
+
+    event_loop.set_control_flow(ControlFlow::Wait);
+
+    let mut app = App::default();
+
+    event_loop.run_app(&mut app)?;
+
+    Ok(())
+}
+
+// ==================================================
+// WINDOW INITIALIZATION
+// ==================================================
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+
+        println!("[TerraForge] Creating window...");
+
+        let attributes = Window::default_attributes()
+            .with_title("TerraForge 0.1.0")
+            .with_inner_size(LogicalSize::new(1440.0, 900.0));
+
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+
+            Err(error) => {
+                eprintln!("[TerraForge] Window error: {error}");
+
+                event_loop.exit();
+                return;
+            }
+        };
+
+        // Create wgpu instance with Wayland display handle.
+        let display_handle = event_loop.owned_display_handle();
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
+            Box::new(display_handle),
+        ));
+
+        println!("[TerraForge] Initializing renderer...");
+
+        let renderer = pollster::block_on(Renderer::new(window.clone(), instance));
+
+        let renderer = match renderer {
+            Ok(renderer) => renderer,
+
+            Err(error) => {
+                eprintln!("[TerraForge] Renderer initialization failed: {error}");
+
+                event_loop.exit();
+                return;
+            }
+        };
+
+        println!("[TerraForge] Creating GUI integration...");
+
+        let egui_state = egui_winit::State::new(
+            self.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            None,
+            Some(renderer.max_texture_dimension_2d() as usize),
+        );
+
+        self.window = Some(window.clone());
+        self.renderer = Some(renderer);
+        self.egui_state = Some(egui_state);
+
+        println!("[TerraForge] Ready.");
+
+        window.request_redraw();
+    }
+
+    // ==================================================
+    // WINDOW EVENTS
+    // ==================================================
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+
+        if window.id() != window_id {
+            return;
+        }
+
+        // Forward events to egui first.
+        let consumed = self
+            .egui_state
+            .as_mut()
+            .map(|state| state.on_window_event(&window, &event).consumed)
+            .unwrap_or(false);
+
+        match event {
+            WindowEvent::CloseRequested => {
+                println!("[TerraForge] Shutdown.");
+                event_loop.exit();
+            }
+
+            WindowEvent::Resized(size) => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.resize(size);
+                }
+
+                window.request_redraw();
+            }
+
+            // Right mouse button: Orbit camera
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } => {
+                self.orbit_dragging = state == ElementState::Pressed && !consumed;
+
+                self.last_cursor = None;
+            }
+
+            // Mouse movement
+            WindowEvent::CursorMoved { position, .. } => {
+                if self.orbit_dragging
+                    && !consumed
+                    && let Some((last_x, last_y)) = self.last_cursor
+                {
+                    self.camera.orbit(position.x - last_x, position.y - last_y);
+                }
+
+                self.last_cursor = Some((position.x, position.y));
+            }
+
+            // Mouse wheel: Zoom
+            WindowEvent::MouseWheel { delta, .. } => {
+                if !consumed {
+                    let zoom = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
+
+                        MouseScrollDelta::PixelDelta(position) => position.y as f32 / 80.0,
+                    };
+
+                    self.camera.zoom(zoom);
+                }
+            }
+
+            WindowEvent::Focused(false) => {
+                self.orbit_dragging = false;
+                self.last_cursor = None;
+            }
+
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+            }
+
+            _ => {}
+        }
+    }
+
+    // ==================================================
+    // FRAME SCHEDULING
+    // ==================================================
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(16),
+        ));
+    }
+}
+
+// ==================================================
+// FRAME DRAWING
+// ==================================================
+
+impl App {
+    fn redraw(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+
+        let size = window.inner_size();
+
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+
+        // Collect egui input.
+        let raw_input = match &mut self.egui_state {
+            Some(state) => state.take_egui_input(&window),
+            None => return,
+        };
+
+        // Run egui 0.38 UI pass.
+        let egui_ctx = self.egui_ctx.clone();
+
+        let output = egui_ctx.run_ui(raw_input, |ui| {
+            draw_topbar(
+                ui,
+                &mut self.camera,
+                &mut self.settings,
+                &mut self.cube_color,
+                &mut self.rotating,
+            );
+        });
+
+        // Send platform output back to winit.
+        if let Some(state) = &mut self.egui_state {
+            state.handle_platform_output(&window, output.platform_output);
+        }
+
+        // Convert GUI shapes into rendering primitives.
+        let paint_jobs = self
+            .egui_ctx
+            .tessellate(output.shapes, output.pixels_per_point);
+
+        let screen_descriptor = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [size.width, size.height],
+
+            pixels_per_point: output.pixels_per_point,
+        };
+
+        let elapsed = self.start_time.elapsed().as_secs_f32();
+
+        // Render 3D scene and 2D GUI.
+        if let Some(renderer) = &mut self.renderer {
+            renderer.render(
+                &window,
+                FrameInput {
+                    camera: &self.camera,
+                    settings: &self.settings,
+                    cube_color: self.cube_color,
+
+                    rotating: self.rotating,
+                    elapsed_seconds: elapsed,
+
+                    paint_jobs: &paint_jobs,
+                    screen_descriptor: &screen_descriptor,
+                    textures_delta: output.textures_delta,
+                },
+            );
+        }
+    }
+}
+
+// ==================================================
+// TOPBAR
+// ==================================================
+
+fn draw_topbar(
+    root_ui: &mut egui::Ui,
+
+    camera: &mut OrbitCamera,
+    settings: &mut SceneSettings,
+
+    cube_color: &mut CubeColor,
+    rotating: &mut bool,
+) {
+    // egui 0.38 uses Panel instead of TopBottomPanel.
+    egui::Panel::top("main_topbar").show(root_ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("TerraForge");
+
+            ui.separator();
+
+            // OBJECT COLOR
+            ui.label("Objekt:");
+
+            egui::ComboBox::from_id_salt("cube_color")
+                .selected_text(cube_color.label())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(cube_color, CubeColor::Blue, "Blau");
+
+                    ui.selectable_value(cube_color, CubeColor::Red, "Rot");
+
+                    ui.selectable_value(cube_color, CubeColor::Green, "Grün");
+
+                    ui.selectable_value(cube_color, CubeColor::Gold, "Gold");
+
+                    ui.selectable_value(cube_color, CubeColor::Violet, "Violett");
+
+                    ui.selectable_value(cube_color, CubeColor::White, "Weiß");
+                });
+
+            ui.separator();
+
+            // CAMERA
+            ui.menu_button("Kamera", |ui| {
+                if ui.button("Ansicht zurücksetzen").clicked() {
+                    *camera = OrbitCamera::default();
+                }
+
+                ui.separator();
+
+                ui.add(egui::Slider::new(&mut camera.fov_degrees, 25.0..=90.0).text("Sichtfeld"));
+
+                ui.separator();
+
+                ui.label("Rechtsklick + Ziehen: Orbit");
+                ui.label("Mausrad: Zoom");
+            });
+
+            // LIGHT
+            ui.menu_button("Licht", |ui| {
+                ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
+
+                ui.add(
+                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0).text("Intensität"),
+                );
+
+                ui.separator();
+
+                ui.label("Lichtposition");
+
+                ui.add(egui::Slider::new(&mut settings.light_position[0], -8.0..=8.0).text("X"));
+
+                ui.add(egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0).text("Y"));
+
+                ui.add(egui::Slider::new(&mut settings.light_position[2], -8.0..=8.0).text("Z"));
+            });
+
+            // TEXTURES
+            ui.menu_button("Textur", |ui| {
+                ui.checkbox(&mut settings.checker_texture, "Schachbretttextur");
+
+                if settings.checker_texture {
+                    ui.add(
+                        egui::Slider::new(&mut settings.checker_scale, 2.0..=16.0).text("Kacheln"),
+                    );
+                }
+
+                ui.separator();
+
+                ui.label("Prozedurales UV-Muster");
+            });
+
+            ui.separator();
+
+            // ROTATION
+            ui.checkbox(rotating, "Rotation");
+
+            ui.separator();
+
+            ui.label("Orbit: Rechtsklick + Ziehen");
+        });
+    });
+}

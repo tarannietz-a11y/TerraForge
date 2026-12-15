@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/world-core",
+    "crates/viewer",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+wgpu = "=30.0.0"
+winit = "=0.30.13"
+pollster = "=0.4.0"

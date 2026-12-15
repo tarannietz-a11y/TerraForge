@@ -1,0 +1,25 @@
+[package]
+name = "terraforge-viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+
+terraforge-world-core = {
+    path = "../world-core"
+}
+
+egui = "=0.38.0"
+egui-wgpu = "=0.38.0"
+egui-winit = "=0.38.0"
+
+glam = "0.30"
+
+bytemuck = {
+    version = "1.25",
+    features = ["derive"]
+}
