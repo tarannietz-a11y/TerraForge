@@ -442,7 +442,12 @@ fn draw_topbar(
 
                 ui.separator();
 
-                ui.add(egui::Slider::new(&mut camera.fov_degrees, 90.0..=25.0).text("Sichtfeld"));
+                ui.add(
+                    egui::Slider::new(&mut camera.fov_degrees, 25.0..=90.0)
+                        .text("Sichtfeld")
+                        .suffix("°")
+                        .show_value(true),
+                );
 
                 ui.separator();
 
@@ -455,18 +460,32 @@ fn draw_topbar(
                 ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
 
                 ui.add(
-                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0).text("Intensität"),
+                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0)
+                        .text("Intensität")
+                        .show_value(true),
                 );
 
                 ui.separator();
 
                 ui.label("Lichtposition");
 
-                ui.add(egui::Slider::new(&mut settings.light_position[0], 8.0..=-8.0).text("X"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[0], -8.0..=8.0)
+                        .text("X")
+                        .show_value(true),
+                );
 
-                ui.add(egui::Slider::new(&mut settings.light_position[1], 8.0..=-8.0).text("Y"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0)
+                        .text("Y")
+                        .show_value(true),
+                );
 
-                ui.add(egui::Slider::new(&mut settings.light_position[2], 8.0..=-8.0).text("Z"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[2], -8.0..=8.0)
+                        .text("Z")
+                        .show_value(true),
+                );
             });
 
             // TEXTURES
@@ -475,7 +494,9 @@ fn draw_topbar(
 
                 if settings.checker_texture {
                     ui.add(
-                        egui::Slider::new(&mut settings.checker_scale, 16.0..=2.0).text("Kacheln"),
+                        egui::Slider::new(&mut settings.checker_scale, 2.0..=16.0)
+                            .text("Kacheln")
+                            .show_value(true),
                     );
                 }
 
