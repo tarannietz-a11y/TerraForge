@@ -435,7 +435,12 @@ fn draw_topbar(
             ui.separator();
 
             // CAMERA
-            ui.menu_button("Kamera", |ui| {
+            egui::containers::menu::MenuButton::new("Kamera")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 if ui.button("Ansicht zurücksetzen").clicked() {
                     *camera = OrbitCamera::default();
                 }
@@ -456,7 +461,12 @@ fn draw_topbar(
             });
 
             // LIGHT
-            ui.menu_button("Licht", |ui| {
+            egui::containers::menu::MenuButton::new("Licht")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
 
                 ui.add(
@@ -489,7 +499,12 @@ fn draw_topbar(
             });
 
             // TEXTURES
-            ui.menu_button("Textur", |ui| {
+            egui::containers::menu::MenuButton::new("Textur")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 ui.checkbox(&mut settings.checker_texture, "Schachbretttextur");
 
                 if settings.checker_texture {
