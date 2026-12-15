@@ -94,11 +94,8 @@ struct ObjectUniform {
 // ==================================================
 
 pub struct Renderer {
-    _instance: wgpu::Instance,
+    // Drop the surface and GPU resources before their owning instance.
     surface: wgpu::Surface<'static>,
-
-    device: wgpu::Device,
-    queue: wgpu::Queue,
 
     config: wgpu::SurfaceConfiguration,
 
@@ -115,7 +112,23 @@ pub struct Renderer {
 
     egui_renderer: egui_wgpu::Renderer,
 
+    queue: wgpu::Queue,
+    device: wgpu::Device,
+
     max_texture_dimension_2d: u32,
+
+    // Must be dropped after the surface, device, queue and all GPU resources.
+    _instance: wgpu::Instance,
+}
+
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // Wait for submitted GPU work before wgpu resources are destroyed.
+        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+            eprintln!("[TerraForge] GPU shutdown synchronization failed: {error:?}");
+        }
+    }
 }
 
 impl Renderer {
@@ -350,15 +363,17 @@ impl Renderer {
         let egui_renderer = egui_wgpu::Renderer::new(
             &device,
             config.format,
-            egui_wgpu::RendererOptions::default(),
+            egui_wgpu::RendererOptions {
+                // Use software filtering for consistent font-atlas sampling
+                // across different GPU drivers, including Raspberry Pi V3D.
+                predictable_texture_filtering: true,
+                dithering: false,
+                ..Default::default()
+            },
         );
 
         Ok(Self {
-            _instance: instance,
             surface,
-
-            device,
-            queue,
 
             config,
 
@@ -375,7 +390,12 @@ impl Renderer {
 
             egui_renderer,
 
+            queue,
+            device,
+
             max_texture_dimension_2d,
+
+            _instance: instance,
         })
     }
 
