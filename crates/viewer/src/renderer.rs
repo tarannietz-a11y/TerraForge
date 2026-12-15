@@ -125,8 +125,12 @@ pub struct Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         // Wait for submitted GPU work before wgpu resources are destroyed.
-        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-            eprintln!("[TerraForge] GPU shutdown synchronization failed: {error:?}");
+        println!("[TerraForge] Waiting for GPU work to finish...");
+        match self.device.poll(wgpu::PollType::wait_indefinitely()) {
+            Ok(_) => println!("[TerraForge] GPU work finished."),
+            Err(error) => {
+                eprintln!("[TerraForge] GPU shutdown synchronization failed: {error:?}");
+            }
         }
     }
 }
