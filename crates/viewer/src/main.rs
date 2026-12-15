@@ -42,7 +42,7 @@ struct App {
     orbit_dragging: bool,
     last_cursor: Option<(f64, f64)>,
 
-    start_time: Instant,
+    last_frame_time: Instant,
 }
 
 impl Default for App {
@@ -87,7 +87,7 @@ impl Default for App {
             orbit_dragging: false,
             last_cursor: None,
 
-            start_time: Instant::now(),
+            last_frame_time: Instant::now(),
         }
     }
 }
@@ -187,6 +187,8 @@ impl ApplicationHandler for App {
         self.window = Some(window.clone());
         self.renderer = Some(renderer);
         self.egui_state = Some(egui_state);
+
+        self.last_frame_time = Instant::now();
 
         println!("[TerraForge] Ready.");
 
@@ -344,6 +346,20 @@ impl App {
             );
         });
 
+        // Advance the camera itself, not the scene objects. Because yaw is
+        // updated cumulatively from its current value, pausing preserves the
+        // exact position and resuming continues from that same position.
+        let now = Instant::now();
+        let delta_seconds = now
+            .duration_since(self.last_frame_time)
+            .as_secs_f32()
+            .min(0.1);
+        self.last_frame_time = now;
+
+        if self.rotating {
+            self.camera.rotate_automatically(delta_seconds);
+        }
+
         // Send platform output back to winit.
         if let Some(state) = &mut self.egui_state {
             state.handle_platform_output(&window, output.platform_output);
@@ -360,8 +376,6 @@ impl App {
             pixels_per_point: output.pixels_per_point,
         };
 
-        let elapsed = self.start_time.elapsed().as_secs_f32();
-
         // Render 3D scene and 2D GUI.
         if let Some(renderer) = &mut self.renderer {
             renderer.render(
@@ -370,9 +384,6 @@ impl App {
                     camera: &self.camera,
                     settings: &self.settings,
                     scene: &self.scene,
-
-                    rotating: self.rotating,
-                    elapsed_seconds: elapsed,
 
                     paint_jobs: &paint_jobs,
                     screen_descriptor: &screen_descriptor,
@@ -476,7 +487,7 @@ fn draw_topbar(
             ui.separator();
 
             // ROTATION
-            ui.checkbox(rotating, "Rotation");
+            ui.checkbox(rotating, "Kamera-Rotation");
 
             ui.separator();
 
