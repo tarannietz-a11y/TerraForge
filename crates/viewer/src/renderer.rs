@@ -5,49 +5,17 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
-use crate::camera::OrbitCamera;
+use crate::{
+    camera::OrbitCamera,
+    scene::{CubeColor, PrimitiveMesh, Scene},
+};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const MAX_SCENE_OBJECTS: usize = 64;
 
 // ==================================================
-// MATERIALS
-// ==================================================
+// Material colors and scene objects are defined in scene.rs.
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CubeColor {
-    Blue,
-    Red,
-    Green,
-    Gold,
-    Violet,
-    White,
-}
-
-impl CubeColor {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Blue => "Blau",
-            Self::Red => "Rot",
-            Self::Green => "Grün",
-            Self::Gold => "Gold",
-            Self::Violet => "Violett",
-            Self::White => "Weiß",
-        }
-    }
-
-    pub fn rgba(self) -> [f32; 4] {
-        match self {
-            Self::Blue => [0.12, 0.38, 0.95, 1.0],
-            Self::Red => [0.90, 0.12, 0.12, 1.0],
-            Self::Green => [0.10, 0.75, 0.32, 1.0],
-            Self::Gold => [0.95, 0.62, 0.08, 1.0],
-            Self::Violet => [0.55, 0.20, 0.90, 1.0],
-            Self::White => [0.90, 0.92, 0.96, 1.0],
-        }
-    }
-}
-
-// ==================================================
 // SCENE SETTINGS
 // ==================================================
 
@@ -80,7 +48,7 @@ impl Default for SceneSettings {
 pub struct FrameInput<'a> {
     pub camera: &'a OrbitCamera,
     pub settings: &'a SceneSettings,
-    pub cube_color: CubeColor,
+    pub scene: &'a Scene,
 
     pub rotating: bool,
     pub elapsed_seconds: f32,
@@ -116,6 +84,11 @@ struct Globals {
     light_params: [f32; 4],
 }
 
+struct ObjectUniform {
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
 // ==================================================
 // RENDERER
 // ==================================================
@@ -134,8 +107,7 @@ pub struct Renderer {
 
     pipeline: wgpu::RenderPipeline,
 
-    uniform_buffer: wgpu::Buffer,
-    uniform_bind_group: wgpu::BindGroup,
+    object_uniforms: Vec<ObjectUniform>,
 
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
@@ -243,30 +215,36 @@ impl Renderer {
             }],
         });
 
-        // Initial uniform data.
-        let initial_globals = Globals::zeroed();
+        // Allocate an independent uniform buffer for each scene object.
+        let object_uniforms = (0..MAX_SCENE_OBJECTS)
+            .map(|_| {
+                let initial_globals = Globals::zeroed();
 
-        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Scene Uniform Buffer"),
+                let buffer = device.create_buffer_init(
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("Scene Object Uniform Buffer"),
+                        contents: bytemuck::bytes_of(&initial_globals),
+                        usage: wgpu::BufferUsages::UNIFORM
+                            | wgpu::BufferUsages::COPY_DST,
+                    }
+                );
 
-            contents: bytemuck::bytes_of(&initial_globals),
+                let bind_group = device.create_bind_group(
+                    &wgpu::BindGroupDescriptor {
+                        label: Some("Scene Object Uniform Bind Group"),
+                        layout: &uniform_layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: buffer.as_entire_binding(),
+                        }],
+                    }
+                );
 
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+                ObjectUniform { buffer, bind_group }
+            })
+            .collect::<Vec<_>>();
 
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Scene Uniform Bind Group"),
-
-            layout: &uniform_layout,
-
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
-
-        // Pipeline layout.
+                // Pipeline layout.
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cube Pipeline Layout"),
 
@@ -372,7 +350,7 @@ impl Renderer {
         let egui_renderer = egui_wgpu::Renderer::new(
             &device,
             config.format,
-            egui_wgpu::RendererOptions::default(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
         );
 
         Ok(Self {
@@ -389,8 +367,7 @@ impl Renderer {
 
             pipeline,
 
-            uniform_buffer,
-            uniform_bind_group,
+            object_uniforms,
 
             vertex_buffer,
             index_buffer,
@@ -474,7 +451,7 @@ impl Renderer {
         let FrameInput {
             camera,
             settings,
-            cube_color,
+            scene,
             rotating,
             elapsed_seconds,
             paint_jobs,
@@ -528,52 +505,73 @@ impl Renderer {
 
         // --------------------------------------------------
         // Camera matrices.
-        // --------------------------------------------------
+        let aspect_ratio =
+            self.config.width as f32
+            / self.config.height.max(1) as f32;
 
-        let aspect_ratio = self.config.width as f32 / self.config.height.max(1) as f32;
+        let (view_proj, camera_position) =
+            camera.view_projection(aspect_ratio);
 
-        let (view_proj, camera_position) = camera.view_projection(aspect_ratio);
+        // Update one independent uniform buffer per visible scene object.
+        let mut visible_objects = Vec::new();
 
-        // --------------------------------------------------
-        // Cube rotation.
-        // --------------------------------------------------
+        for object in scene
+            .objects
+            .iter()
+            .filter(|object| object.visible)
+            .take(MAX_SCENE_OBJECTS)
+        {
+            let angle = if rotating && object.auto_rotate {
+                elapsed_seconds * 0.8
+            } else {
+                0.0
+            };
 
-        let angle = if rotating { elapsed_seconds * 0.8 } else { 0.0 };
+            let rotation =
+                Mat4::from_rotation_y(angle)
+                * Mat4::from_rotation_x(angle * 0.55);
 
-        let model = Mat4::from_rotation_y(angle) * Mat4::from_rotation_x(angle * 0.55);
+            let model = object.transform * rotation;
 
-        // --------------------------------------------------
-        // Update GPU uniforms.
-        // --------------------------------------------------
+            let globals = Globals {
+                view_proj: view_proj.to_cols_array_2d(),
+                model: model.to_cols_array_2d(),
+                base_color: object.color.rgba(),
 
-        let globals = Globals {
-            view_proj: view_proj.to_cols_array_2d(),
+                camera_pos: [
+                    camera_position.x,
+                    camera_position.y,
+                    camera_position.z,
+                    1.0,
+                ],
 
-            model: model.to_cols_array_2d(),
+                light_pos: [
+                    settings.light_position[0],
+                    settings.light_position[1],
+                    settings.light_position[2],
+                    1.0,
+                ],
 
-            base_color: cube_color.rgba(),
+                light_params: [
+                    settings.light_intensity,
+                    if settings.light_enabled { 1.0 } else { 0.0 },
+                    if settings.checker_texture { 1.0 } else { 0.0 },
+                    settings.checker_scale,
+                ],
+            };
 
-            camera_pos: [camera_position.x, camera_position.y, camera_position.z, 1.0],
+            let object_index = visible_objects.len();
+            let uniform = &self.object_uniforms[object_index];
 
-            light_pos: [
-                settings.light_position[0],
-                settings.light_position[1],
-                settings.light_position[2],
-                1.0,
-            ],
+            self.queue.write_buffer(
+                &uniform.buffer,
+                0,
+                bytemuck::bytes_of(&globals),
+            );
 
-            light_params: [
-                settings.light_intensity,
-                if settings.light_enabled { 1.0 } else { 0.0 },
-                if settings.checker_texture { 1.0 } else { 0.0 },
-                settings.checker_scale,
-            ],
-        };
+            visible_objects.push(object);
+        }
 
-        self.queue
-            .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&globals));
-
-        // --------------------------------------------------
         // Command encoder.
         // --------------------------------------------------
 
@@ -635,14 +633,29 @@ impl Renderer {
             });
 
             pass.set_pipeline(&self.pipeline);
-
-            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            pass.set_index_buffer(
+                self.index_buffer.slice(..),
+                wgpu::IndexFormat::Uint16,
+            );
 
-            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+            for (index, object) in visible_objects.iter().enumerate() {
+                match object.mesh {
+                    PrimitiveMesh::Cube => {
+                        pass.set_bind_group(
+                            0,
+                            &self.object_uniforms[index].bind_group,
+                            &[],
+                        );
 
-            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+                        pass.draw_indexed(
+                            0..self.num_indices,
+                            0,
+                            0..1,
+                        );
+                    }
+                }
+            }
         }
 
         // --------------------------------------------------
