@@ -350,7 +350,7 @@ impl Renderer {
         let egui_renderer = egui_wgpu::Renderer::new(
             &device,
             config.format,
-            egui_wgpu::RendererOptions::PREDICTABLE,
+            egui_wgpu::RendererOptions::default(),
         );
 
         Ok(Self {
