@@ -13,7 +13,7 @@ impl Default for OrbitCamera {
         Self {
             yaw: 0.75,
             pitch: 0.35,
-            distance: 5.5,
+            distance: 7.4,
             fov_degrees: 45.0,
         }
     }

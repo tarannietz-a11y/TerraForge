@@ -1,12 +1,13 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
     camera::OrbitCamera,
-    scene::{PrimitiveMesh, Scene},
+    scene::{MaterialKind, PrimitiveMesh, Scene},
 };
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -78,11 +79,18 @@ struct Globals {
     camera_pos: [f32; 4],
     light_pos: [f32; 4],
     light_params: [f32; 4],
+    material_params: [f32; 4],
 }
 
 struct ObjectUniform {
     buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+}
+
+struct GpuMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
 }
 
 // ==================================================
@@ -102,9 +110,8 @@ pub struct Renderer {
 
     object_uniforms: Vec<ObjectUniform>,
 
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    num_indices: u32,
+    cube_mesh: GpuMesh,
+    rock_mesh: GpuMesh,
 
     egui_renderer: egui_wgpu::Renderer,
 
@@ -339,25 +346,23 @@ impl Renderer {
             cache: None,
         });
 
-        // Create cube geometry.
-        let vertices = cube_vertices();
-        let indices = cube_indices();
+        // Create independent GPU meshes for the cube and procedural rock.
+        let cube_vertices = cube_vertices();
+        let cube_indices = cube_indices();
+        let cube_mesh = create_gpu_mesh(
+            &device,
+            "Cube",
+            &cube_vertices,
+            &cube_indices,
+        );
 
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Cube Vertex Buffer"),
-
-            contents: bytemuck::cast_slice(&vertices),
-
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Cube Index Buffer"),
-
-            contents: bytemuck::cast_slice(&indices),
-
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let (rock_vertices, rock_indices) = rock_mesh();
+        let rock_mesh = create_gpu_mesh(
+            &device,
+            "Procedural Granite Rock",
+            &rock_vertices,
+            &rock_indices,
+        );
 
         // Create egui renderer.
         let egui_renderer = egui_wgpu::Renderer::new(
@@ -384,9 +389,8 @@ impl Renderer {
 
             object_uniforms,
 
-            vertex_buffer,
-            index_buffer,
-            num_indices: indices.len() as u32,
+            cube_mesh,
+            rock_mesh,
 
             egui_renderer,
 
@@ -564,6 +568,19 @@ impl Renderer {
                     if settings.checker_texture { 1.0 } else { 0.0 },
                     settings.checker_scale,
                 ],
+
+                material_params: [
+                    match object.material {
+                        MaterialKind::Standard => 0.0,
+                        MaterialKind::Granite => 1.0,
+                    },
+                    match object.material {
+                        MaterialKind::Standard => 0.52,
+                        MaterialKind::Granite => 0.94,
+                    },
+                    0.0,
+                    0.0,
+                ],
             };
 
             let object_index = visible_objects.len();
@@ -639,28 +656,28 @@ impl Renderer {
             });
 
             pass.set_pipeline(&self.pipeline);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_index_buffer(
-                self.index_buffer.slice(..),
-                wgpu::IndexFormat::Uint16,
-            );
 
             for (index, object) in visible_objects.iter().enumerate() {
-                match object.mesh {
-                    PrimitiveMesh::Cube => {
-                        pass.set_bind_group(
-                            0,
-                            &self.object_uniforms[index].bind_group,
-                            &[],
-                        );
+                let mesh = match object.mesh {
+                    PrimitiveMesh::Cube => &self.cube_mesh,
+                    PrimitiveMesh::Rock => &self.rock_mesh,
+                };
 
-                        pass.draw_indexed(
-                            0..self.num_indices,
-                            0,
-                            0..1,
-                        );
-                    }
-                }
+                pass.set_bind_group(
+                    0,
+                    &self.object_uniforms[index].bind_group,
+                    &[],
+                );
+                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                pass.set_index_buffer(
+                    mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                pass.draw_indexed(
+                    0..mesh.index_count,
+                    0,
+                    0..1,
+                );
             }
         }
 
@@ -799,11 +816,231 @@ fn cube_vertices() -> [Vertex; 24] {
     vertices
 }
 
-fn cube_indices() -> [u16; 36] {
+fn cube_indices() -> [u32; 36] {
     [
         0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17,
         18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
     ]
+}
+
+// ==================================================
+// PROCEDURAL GRANITE ROCK GEOMETRY
+// ==================================================
+
+fn create_gpu_mesh(
+    device: &wgpu::Device,
+    label: &str,
+    vertices: &[Vertex],
+    indices: &[u32],
+) -> GpuMesh {
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(&format!("{label} Vertex Buffer")),
+        contents: bytemuck::cast_slice(vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(&format!("{label} Index Buffer")),
+        contents: bytemuck::cast_slice(indices),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+
+    GpuMesh {
+        vertex_buffer,
+        index_buffer,
+        index_count: indices.len() as u32,
+    }
+}
+
+fn rock_mesh() -> (Vec<Vertex>, Vec<u32>) {
+    let t = (1.0 + 5.0_f32.sqrt()) * 0.5;
+
+    // Normalized vertices of an icosahedron.
+    let mut directions = vec![
+        Vec3::new(-1.0, t, 0.0).normalize(),
+        Vec3::new(1.0, t, 0.0).normalize(),
+        Vec3::new(-1.0, -t, 0.0).normalize(),
+        Vec3::new(1.0, -t, 0.0).normalize(),
+        Vec3::new(0.0, -1.0, t).normalize(),
+        Vec3::new(0.0, 1.0, t).normalize(),
+        Vec3::new(0.0, -1.0, -t).normalize(),
+        Vec3::new(0.0, 1.0, -t).normalize(),
+        Vec3::new(t, 0.0, -1.0).normalize(),
+        Vec3::new(t, 0.0, 1.0).normalize(),
+        Vec3::new(-t, 0.0, -1.0).normalize(),
+        Vec3::new(-t, 0.0, 1.0).normalize(),
+    ];
+
+    let mut indices: Vec<u32> = vec![
+        0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11,
+        1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+        3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
+        4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+    ];
+
+    // Three subdivisions produce 642 vertices and 1,280 triangles.
+    // Midpoints are shared so adjacent triangles remain welded.
+    for _ in 0..3 {
+        let mut midpoint_cache = HashMap::new();
+        let mut subdivided = Vec::with_capacity(indices.len() * 4);
+
+        for triangle in indices.chunks_exact(3) {
+            let a = triangle[0];
+            let b = triangle[1];
+            let c = triangle[2];
+
+            let ab = midpoint_vertex(a, b, &mut directions, &mut midpoint_cache);
+            let bc = midpoint_vertex(b, c, &mut directions, &mut midpoint_cache);
+            let ca = midpoint_vertex(c, a, &mut directions, &mut midpoint_cache);
+
+            subdivided.extend_from_slice(&[
+                a, ab, ca,
+                b, bc, ab,
+                c, ca, bc,
+                ab, bc, ca,
+            ]);
+        }
+
+        indices = subdivided;
+    }
+
+    // Displace the sphere with deterministic, multi-scale noise.
+    // Compressing the lower vertices gives the rock a natural resting base.
+    let mut positions = Vec::with_capacity(directions.len());
+
+    for direction in directions {
+        let coarse = (value_noise3(direction * 2.6) - 0.5) * 0.30;
+        let medium = (value_noise3(direction * 6.8 + Vec3::splat(3.7)) - 0.5) * 0.12;
+        let fine = (value_noise3(direction * 15.0 + Vec3::new(8.1, 2.4, 5.3)) - 0.5) * 0.035;
+        let radius = 1.0 + coarse + medium + fine;
+
+        let mut point = direction * radius;
+        point *= Vec3::new(1.08, 0.82, 0.96);
+
+        if point.y < -0.54 {
+            point.y = -0.54 + (point.y + 0.54) * 0.22;
+        }
+
+        positions.push(point);
+    }
+
+    // Ensure every triangle faces outward and build smooth area-weighted normals.
+    for triangle in indices.chunks_exact_mut(3) {
+        let a = positions[triangle[0] as usize];
+        let b = positions[triangle[1] as usize];
+        let c = positions[triangle[2] as usize];
+
+        if (b - a).cross(c - a).dot(a + b + c) < 0.0 {
+            triangle.swap(1, 2);
+        }
+    }
+
+    let mut normals = vec![Vec3::ZERO; positions.len()];
+
+    for triangle in indices.chunks_exact(3) {
+        let ia = triangle[0] as usize;
+        let ib = triangle[1] as usize;
+        let ic = triangle[2] as usize;
+
+        let face_normal = (positions[ib] - positions[ia])
+            .cross(positions[ic] - positions[ia]);
+
+        normals[ia] += face_normal;
+        normals[ib] += face_normal;
+        normals[ic] += face_normal;
+    }
+
+    let vertices = positions
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            let normal = if normals[index].length_squared() > 1.0e-8 {
+                normals[index].normalize()
+            } else {
+                point.normalize()
+            };
+
+            let uv = [
+                point.z.atan2(point.x) / std::f32::consts::TAU + 0.5,
+                point.y.clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5,
+            ];
+
+            Vertex {
+                position: point.to_array(),
+                normal: normal.to_array(),
+                uv,
+            }
+        })
+        .collect();
+
+    (vertices, indices)
+}
+
+fn midpoint_vertex(
+    a: u32,
+    b: u32,
+    vertices: &mut Vec<Vec3>,
+    cache: &mut HashMap<(u32, u32), u32>,
+) -> u32 {
+    let key = if a < b { (a, b) } else { (b, a) };
+
+    if let Some(&index) = cache.get(&key) {
+        return index;
+    }
+
+    let midpoint = (vertices[a as usize] + vertices[b as usize]).normalize();
+    let index = vertices.len() as u32;
+    vertices.push(midpoint);
+    cache.insert(key, index);
+    index
+}
+
+fn value_noise3(point: Vec3) -> f32 {
+    let cell = point.floor();
+    let local = point - cell;
+    let smooth = local * local * (Vec3::splat(3.0) - 2.0 * local);
+
+    let n000 = lattice_hash(cell);
+    let n100 = lattice_hash(cell + Vec3::X);
+    let n010 = lattice_hash(cell + Vec3::Y);
+    let n110 = lattice_hash(cell + Vec3::new(1.0, 1.0, 0.0));
+    let n001 = lattice_hash(cell + Vec3::Z);
+    let n101 = lattice_hash(cell + Vec3::new(1.0, 0.0, 1.0));
+    let n011 = lattice_hash(cell + Vec3::new(0.0, 1.0, 1.0));
+    let n111 = lattice_hash(cell + Vec3::ONE);
+
+    let x00 = n000 + (n100 - n000) * smooth.x;
+    let x10 = n010 + (n110 - n010) * smooth.x;
+    let x01 = n001 + (n101 - n001) * smooth.x;
+    let x11 = n011 + (n111 - n011) * smooth.x;
+
+    let y0 = x00 + (x10 - x00) * smooth.y;
+    let y1 = x01 + (x11 - x01) * smooth.y;
+
+    y0 + (y1 - y0) * smooth.z
+}
+
+fn lattice_hash(point: Vec3) -> f32 {
+    let value = (point.dot(Vec3::new(127.1, 311.7, 74.7))).sin() * 43_758.547;
+    value - value.floor()
+}
+
+#[cfg(test)]
+mod procedural_rock_tests {
+    use super::rock_mesh;
+
+    #[test]
+    fn generated_rock_mesh_has_valid_indices_and_normals() {
+        let (vertices, indices) = rock_mesh();
+
+        assert_eq!(vertices.len(), 642);
+        assert_eq!(indices.len(), 3_840);
+        assert!(indices.iter().all(|index| (*index as usize) < vertices.len()));
+        assert!(vertices.iter().all(|vertex| {
+            vertex.position.iter().all(|value| value.is_finite())
+                && vertex.normal.iter().all(|value| value.is_finite())
+        }));
+    }
 }
 
 // ==================================================
@@ -820,11 +1057,11 @@ struct Globals {
     camera_pos: vec4<f32>,
     light_pos: vec4<f32>,
     light_params: vec4<f32>,
+    material_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
 var<uniform> globals: Globals;
-
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -832,123 +1069,152 @@ struct VertexInput {
     @location(2) uv: vec2<f32>,
 };
 
-
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-
     @location(0) world_position: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) local_position: vec3<f32>,
 };
 
+// Smooth, deterministic 3D value noise. Sampling in object space avoids UV seams.
+fn lattice_hash(point: vec3<f32>) -> f32 {
+    return fract(
+        sin(dot(point, vec3<f32>(127.1, 311.7, 74.7))) * 43758.547
+    );
+}
 
-// ==================================================
-// VERTEX SHADER
-// ==================================================
+fn value_noise3(point: vec3<f32>) -> f32 {
+    let cell = floor(point);
+    let local = fract(point);
+    let smooth_local = local * local * (vec3<f32>(3.0) - 2.0 * local);
+
+    let n000 = lattice_hash(cell);
+    let n100 = lattice_hash(cell + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = lattice_hash(cell + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = lattice_hash(cell + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = lattice_hash(cell + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = lattice_hash(cell + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = lattice_hash(cell + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = lattice_hash(cell + vec3<f32>(1.0, 1.0, 1.0));
+
+    let x00 = mix(n000, n100, smooth_local.x);
+    let x10 = mix(n010, n110, smooth_local.x);
+    let x01 = mix(n001, n101, smooth_local.x);
+    let x11 = mix(n011, n111, smooth_local.x);
+
+    let y0 = mix(x00, x10, smooth_local.y);
+    let y1 = mix(x01, x11, smooth_local.y);
+
+    return mix(y0, y1, smooth_local.z);
+}
+
+fn fbm(point: vec3<f32>) -> f32 {
+    var position = point;
+    var amplitude = 0.5;
+    var total = 0.0;
+
+    for (var octave = 0u; octave < 3u; octave = octave + 1u) {
+        total += value_noise3(position) * amplitude;
+        position *= 2.03;
+        amplitude *= 0.5;
+    }
+
+    return total;
+}
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
 
-    let world_position =
-        globals.model * vec4<f32>(input.position, 1.0);
+    let world_position = globals.model * vec4<f32>(input.position, 1.0);
+    let world_normal = globals.model * vec4<f32>(input.normal, 0.0);
 
-    let world_normal =
-        globals.model * vec4<f32>(input.normal, 0.0);
-
-    output.clip_position =
-        globals.view_proj * world_position;
-
+    output.clip_position = globals.view_proj * world_position;
     output.world_position = world_position.xyz;
     output.world_normal = normalize(world_normal.xyz);
     output.uv = input.uv;
+    output.local_position = input.position;
 
     return output;
 }
-
-
-// ==================================================
-// FRAGMENT SHADER
-// ==================================================
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(input.world_normal);
 
-    // Point light.
-    let to_light =
-        globals.light_pos.xyz - input.world_position;
+    // Per-object material response.
+    var surface_color = globals.base_color.rgb;
+    var roughness = clamp(globals.material_params.y, 0.05, 1.0);
 
+    if globals.material_params.x > 0.5 {
+        // Granite: broad mineral clouds, mid-frequency mottling and fine grains.
+        let p = input.local_position;
+        let broad = fbm(p * 1.75);
+        let mineral = fbm(p * 5.2 + vec3<f32>(4.1, 1.7, 8.3));
+        let grain = value_noise3(p * 24.0 + vec3<f32>(7.0, 2.0, 3.0));
+
+        // Reuse the fine-grain field for bright quartz and darker mica flecks.
+        let pale_mineral = smoothstep(0.72, 0.92, grain);
+        let dark_mineral = smoothstep(0.08, 0.23, grain);
+
+        var granite = vec3<f32>(0.30, 0.305, 0.29);
+        granite += vec3<f32>(0.18, 0.18, 0.17) * (broad - 0.5);
+        granite += vec3<f32>(0.16, 0.155, 0.15) * (mineral - 0.5);
+        granite += vec3<f32>(0.065, 0.065, 0.06) * (grain - 0.5);
+        granite += vec3<f32>(0.19, 0.18, 0.16) * pale_mineral;
+        granite -= vec3<f32>(0.12, 0.125, 0.13) * dark_mineral;
+
+        surface_color = clamp(
+            granite * globals.base_color.rgb,
+            vec3<f32>(0.12),
+            vec3<f32>(0.78)
+        );
+        roughness = 0.94;
+    }
+
+    // Point light with distance attenuation.
+    let to_light = globals.light_pos.xyz - input.world_position;
     let distance = max(length(to_light), 0.001);
-
     let light_direction = to_light / distance;
 
-    // Camera direction.
     let view_direction = normalize(
         globals.camera_pos.xyz - input.world_position
     );
+    let halfway = normalize(light_direction + view_direction);
 
-    // Blinn-Phong specular reflection.
-    let halfway = normalize(
-        light_direction + view_direction
-    );
+    let diffuse = max(dot(normal, light_direction), 0.0);
+    let specular_power = mix(64.0, 8.0, roughness);
+    let specular = pow(max(dot(normal, halfway), 0.0), specular_power);
 
-    let diffuse = max(
-        dot(normal, light_direction),
-        0.0
-    );
-
-    let specular = pow(
-        max(dot(normal, halfway), 0.0),
-        48.0
-    );
-
-    // Light attenuation.
-    let attenuation =
-        1.0 / (1.0 + 0.07 * distance * distance);
-
-    // Ambient illumination.
-    let ambient = vec3<f32>(
-        0.15,
-        0.17,
-        0.21
-    );
+    let attenuation = 1.0 / (1.0 + 0.07 * distance * distance);
+    let ambient = vec3<f32>(0.15, 0.17, 0.21);
 
     var lighting = ambient;
 
     if globals.light_params.y > 0.5 {
-        let direct = vec3<f32>(
-            1.0,
-            0.95,
-            0.85
-        ) * globals.light_params.x
-          * attenuation
-          * (diffuse * 0.95 + specular * 0.45);
+        let specular_strength = mix(0.45, 0.045, roughness);
+        let direct = vec3<f32>(1.0, 0.95, 0.85)
+            * globals.light_params.x
+            * attenuation
+            * (diffuse * 0.95 + specular * specular_strength);
 
         lighting += direct;
     }
 
-    // Procedural checker texture.
+    // Keep the existing checker texture available for standard materials.
     var pattern = 1.0;
 
-    if globals.light_params.z > 0.5 {
-        let cell = floor(
-            input.uv * globals.light_params.w
-        );
-
-        let checker_index =
-            i32(cell.x + cell.y);
+    if globals.light_params.z > 0.5 && globals.material_params.x < 0.5 {
+        let cell = floor(input.uv * globals.light_params.w);
+        let checker_index = i32(cell.x + cell.y);
 
         if (checker_index % 2) == 1 {
             pattern = 0.68;
         }
     }
 
-    let final_color =
-        globals.base_color.rgb
-        * pattern
-        * lighting;
-
+    let final_color = surface_color * pattern * lighting;
     return vec4<f32>(final_color, 1.0);
 }
 
