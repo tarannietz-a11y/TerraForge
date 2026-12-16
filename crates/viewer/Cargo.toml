@@ -13,7 +13,7 @@ terraforge-world-core = {
     path = "../world-core"
 }
 
-egui = "=0.38.0"
+egui = { version = "=0.38.0", features = ["default_fonts"] }
 egui-wgpu = "=0.38.0"
 egui-winit = "=0.38.0"
 

@@ -1,5 +1,6 @@
 mod camera;
 mod renderer;
+mod scene;
 
 use std::{
     sync::Arc,
@@ -18,7 +19,8 @@ use terraforge_world_core::{ChunkCoord, WorldPosition, WorldSeed};
 
 use camera::OrbitCamera;
 
-use renderer::{CubeColor, FrameInput, Renderer, SceneSettings};
+use renderer::{FrameInput, Renderer, SceneSettings};
+use scene::{CubeColor, Scene};
 
 // ==================================================
 // APPLICATION
@@ -34,19 +36,40 @@ struct App {
     camera: OrbitCamera,
     settings: SceneSettings,
 
-    cube_color: CubeColor,
+    scene: Scene,
     rotating: bool,
 
     orbit_dragging: bool,
     last_cursor: Option<(f64, f64)>,
 
-    start_time: Instant,
+    last_frame_time: Instant,
 }
 
 impl Default for App {
     fn default() -> Self {
         let egui_ctx = egui::Context::default();
         egui_ctx.set_visuals(egui::Visuals::dark());
+
+        // Explicit font sizes improve readability on high-DPI displays.
+        egui_ctx.global_style_mut(|style| {
+            style.text_styles.insert(
+                egui::TextStyle::Body,
+                egui::FontId::proportional(16.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Button,
+                egui::FontId::proportional(15.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::proportional(20.0),
+            );
+            style.text_styles.insert(
+                egui::TextStyle::Small,
+                egui::FontId::proportional(13.0),
+            );
+            style.spacing.slider_width = 160.0;
+        });
 
         Self {
             window: None,
@@ -58,13 +81,13 @@ impl Default for App {
             camera: OrbitCamera::default(),
             settings: SceneSettings::default(),
 
-            cube_color: CubeColor::Blue,
+            scene: Scene::playground(),
             rotating: true,
 
             orbit_dragging: false,
             last_cursor: None,
 
-            start_time: Instant::now(),
+            last_frame_time: Instant::now(),
         }
     }
 }
@@ -165,6 +188,8 @@ impl ApplicationHandler for App {
         self.renderer = Some(renderer);
         self.egui_state = Some(egui_state);
 
+        self.last_frame_time = Instant::now();
+
         println!("[TerraForge] Ready.");
 
         window.request_redraw();
@@ -197,7 +222,20 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
-                println!("[TerraForge] Shutdown.");
+                println!("[TerraForge] Shutdown requested.");
+
+                // Release UI state first, then GPU resources, then the window.
+                // Keep the event loop alive throughout native resource teardown.
+                self.egui_state.take();
+                println!("[TerraForge] GUI integration released.");
+
+                self.renderer.take();
+                println!("[TerraForge] Renderer released.");
+
+                self.window.take();
+                println!("[TerraForge] Window released.");
+
+                println!("[TerraForge] Shutdown complete.");
                 event_loop.exit();
             }
 
@@ -303,10 +341,24 @@ impl App {
                 ui,
                 &mut self.camera,
                 &mut self.settings,
-                &mut self.cube_color,
+                &mut self.scene,
                 &mut self.rotating,
             );
         });
+
+        // Advance the camera itself, not the scene objects. Because yaw is
+        // updated cumulatively from its current value, pausing preserves the
+        // exact position and resuming continues from that same position.
+        let now = Instant::now();
+        let delta_seconds = now
+            .duration_since(self.last_frame_time)
+            .as_secs_f32()
+            .min(0.1);
+        self.last_frame_time = now;
+
+        if self.rotating {
+            self.camera.rotate_automatically(delta_seconds);
+        }
 
         // Send platform output back to winit.
         if let Some(state) = &mut self.egui_state {
@@ -324,8 +376,6 @@ impl App {
             pixels_per_point: output.pixels_per_point,
         };
 
-        let elapsed = self.start_time.elapsed().as_secs_f32();
-
         // Render 3D scene and 2D GUI.
         if let Some(renderer) = &mut self.renderer {
             renderer.render(
@@ -333,10 +383,7 @@ impl App {
                 FrameInput {
                     camera: &self.camera,
                     settings: &self.settings,
-                    cube_color: self.cube_color,
-
-                    rotating: self.rotating,
-                    elapsed_seconds: elapsed,
+                    scene: &self.scene,
 
                     paint_jobs: &paint_jobs,
                     screen_descriptor: &screen_descriptor,
@@ -357,7 +404,7 @@ fn draw_topbar(
     camera: &mut OrbitCamera,
     settings: &mut SceneSettings,
 
-    cube_color: &mut CubeColor,
+    scene: &mut Scene,
     rotating: &mut bool,
 ) {
     // egui 0.38 uses Panel instead of TopBottomPanel.
@@ -367,36 +414,45 @@ fn draw_topbar(
 
             ui.separator();
 
-            // OBJECT COLOR
+            // ACTIVE SCENE OBJECT MATERIAL
             ui.label("Objekt:");
 
-            egui::ComboBox::from_id_salt("cube_color")
-                .selected_text(cube_color.label())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(cube_color, CubeColor::Blue, "Blau");
-
-                    ui.selectable_value(cube_color, CubeColor::Red, "Rot");
-
-                    ui.selectable_value(cube_color, CubeColor::Green, "Grün");
-
-                    ui.selectable_value(cube_color, CubeColor::Gold, "Gold");
-
-                    ui.selectable_value(cube_color, CubeColor::Violet, "Violett");
-
-                    ui.selectable_value(cube_color, CubeColor::White, "Weiß");
-                });
+            if let Some(object) = scene.first_object_mut() {
+                egui::ComboBox::from_id_salt("cube_color")
+                    .selected_text(object.color.label())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut object.color, CubeColor::Blue, "Blau");
+                        ui.selectable_value(&mut object.color, CubeColor::Red, "Rot");
+                        ui.selectable_value(&mut object.color, CubeColor::Green, "Grün");
+                        ui.selectable_value(&mut object.color, CubeColor::Gold, "Gold");
+                        ui.selectable_value(&mut object.color, CubeColor::Violet, "Violett");
+                        ui.selectable_value(&mut object.color, CubeColor::White, "Weiß");
+                    });
+            } else {
+                ui.label("Keine Szeneobjekte");
+            }
 
             ui.separator();
 
             // CAMERA
-            ui.menu_button("Kamera", |ui| {
+            egui::containers::menu::MenuButton::new("Kamera")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 if ui.button("Ansicht zurücksetzen").clicked() {
                     *camera = OrbitCamera::default();
                 }
 
                 ui.separator();
 
-                ui.add(egui::Slider::new(&mut camera.fov_degrees, 25.0..=90.0).text("Sichtfeld"));
+                ui.add(
+                    egui::Slider::new(&mut camera.fov_degrees, 25.0..=90.0)
+                        .text("Sichtfeld")
+                        .suffix("°")
+                        .show_value(true),
+                );
 
                 ui.separator();
 
@@ -405,31 +461,57 @@ fn draw_topbar(
             });
 
             // LIGHT
-            ui.menu_button("Licht", |ui| {
+            egui::containers::menu::MenuButton::new("Licht")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 ui.checkbox(&mut settings.light_enabled, "Licht aktiv");
 
                 ui.add(
-                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0).text("Intensität"),
+                    egui::Slider::new(&mut settings.light_intensity, 0.0..=8.0)
+                        .text("Intensität")
+                        .show_value(true),
                 );
 
                 ui.separator();
 
                 ui.label("Lichtposition");
 
-                ui.add(egui::Slider::new(&mut settings.light_position[0], -8.0..=8.0).text("X"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[0], -8.0..=8.0)
+                        .text("X")
+                        .show_value(true),
+                );
 
-                ui.add(egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0).text("Y"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[1], -8.0..=8.0)
+                        .text("Y")
+                        .show_value(true),
+                );
 
-                ui.add(egui::Slider::new(&mut settings.light_position[2], -8.0..=8.0).text("Z"));
+                ui.add(
+                    egui::Slider::new(&mut settings.light_position[2], -8.0..=8.0)
+                        .text("Z")
+                        .show_value(true),
+                );
             });
 
             // TEXTURES
-            ui.menu_button("Textur", |ui| {
+            egui::containers::menu::MenuButton::new("Textur")
+                .config(
+                    egui::containers::menu::MenuConfig::default()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
                 ui.checkbox(&mut settings.checker_texture, "Schachbretttextur");
 
                 if settings.checker_texture {
                     ui.add(
-                        egui::Slider::new(&mut settings.checker_scale, 2.0..=16.0).text("Kacheln"),
+                        egui::Slider::new(&mut settings.checker_scale, 2.0..=16.0)
+                            .text("Kacheln")
+                            .show_value(true),
                     );
                 }
 
@@ -441,7 +523,7 @@ fn draw_topbar(
             ui.separator();
 
             // ROTATION
-            ui.checkbox(rotating, "Rotation");
+            ui.checkbox(rotating, "Kamera-Rotation");
 
             ui.separator();
 

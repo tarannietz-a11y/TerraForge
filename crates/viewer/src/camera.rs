@@ -31,7 +31,17 @@ impl OrbitCamera {
     pub fn orbit(&mut self, dx: f64, dy: f64) {
         self.yaw -= dx as f32 * 0.008;
 
-        self.pitch = (self.pitch - dy as f32 * 0.008).clamp(-1.45, 1.45);
+        self.pitch = (self.pitch + dy as f32 * 0.008).clamp(-1.45, 1.45);
+    }
+
+    /// Advances the camera around the target from its current position.
+    /// Calling this only while auto-rotation is enabled means pausing keeps
+    /// the exact camera position, and resuming continues from there.
+    pub fn rotate_automatically(&mut self, delta_seconds: f32) {
+        const ORBIT_SPEED: f32 = 0.35;
+
+        let delta = delta_seconds.max(0.0) * ORBIT_SPEED;
+        self.yaw = (self.yaw + delta).rem_euclid(std::f32::consts::TAU);
     }
 
     pub fn zoom(&mut self, delta: f32) {
