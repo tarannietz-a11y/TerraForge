@@ -1087,7 +1087,7 @@ fn lattice_hash(point: vec3<f32>) -> f32 {
 fn value_noise3(point: vec3<f32>) -> f32 {
     let cell = floor(point);
     let local = fract(point);
-    let smooth = local * local * (vec3<f32>(3.0) - 2.0 * local);
+    let smooth_local = local * local * (vec3<f32>(3.0) - 2.0 * local);
 
     let n000 = lattice_hash(cell);
     let n100 = lattice_hash(cell + vec3<f32>(1.0, 0.0, 0.0));
@@ -1098,15 +1098,15 @@ fn value_noise3(point: vec3<f32>) -> f32 {
     let n011 = lattice_hash(cell + vec3<f32>(0.0, 1.0, 1.0));
     let n111 = lattice_hash(cell + vec3<f32>(1.0, 1.0, 1.0));
 
-    let x00 = mix(n000, n100, smooth.x);
-    let x10 = mix(n010, n110, smooth.x);
-    let x01 = mix(n001, n101, smooth.x);
-    let x11 = mix(n011, n111, smooth.x);
+    let x00 = mix(n000, n100, smooth_local.x);
+    let x10 = mix(n010, n110, smooth_local.x);
+    let x01 = mix(n001, n101, smooth_local.x);
+    let x11 = mix(n011, n111, smooth_local.x);
 
-    let y0 = mix(x00, x10, smooth.y);
-    let y1 = mix(x01, x11, smooth.y);
+    let y0 = mix(x00, x10, smooth_local.y);
+    let y1 = mix(x01, x11, smooth_local.y);
 
-    return mix(y0, y1, smooth.z);
+    return mix(y0, y1, smooth_local.z);
 }
 
 fn fbm(point: vec3<f32>) -> f32 {
