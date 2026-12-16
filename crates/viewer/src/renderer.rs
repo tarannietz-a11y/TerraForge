@@ -1114,7 +1114,7 @@ fn fbm(point: vec3<f32>) -> f32 {
     var amplitude = 0.5;
     var total = 0.0;
 
-    for (var octave = 0u; octave < 4u; octave = octave + 1u) {
+    for (var octave = 0u; octave < 3u; octave = octave + 1u) {
         total += value_noise3(position) * amplitude;
         position *= 2.03;
         amplitude *= 0.5;
@@ -1154,16 +1154,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mineral = fbm(p * 5.2 + vec3<f32>(4.1, 1.7, 8.3));
         let grain = value_noise3(p * 24.0 + vec3<f32>(7.0, 2.0, 3.0));
 
-        let pale_mineral = smoothstep(
-            0.73,
-            0.91,
-            value_noise3(p * 31.0 + vec3<f32>(11.0, 5.0, 2.0))
-        );
-        let dark_mineral = smoothstep(
-            0.78,
-            0.94,
-            value_noise3(p * 27.0 + vec3<f32>(2.0, 13.0, 6.0))
-        );
+        // Reuse the fine-grain field for bright quartz and darker mica flecks.
+        let pale_mineral = smoothstep(0.72, 0.92, grain);
+        let dark_mineral = smoothstep(0.08, 0.23, grain);
 
         var granite = vec3<f32>(0.30, 0.305, 0.29);
         granite += vec3<f32>(0.18, 0.18, 0.17) * (broad - 0.5);
