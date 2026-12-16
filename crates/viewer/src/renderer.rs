@@ -1111,13 +1111,15 @@ fn value_noise3(point: vec3<f32>) -> f32 {
 
 fn fbm(point: vec3<f32>) -> f32 {
     var position = point;
-    var amplitude = 0.5;
+    var amplitude = 0.62;
     var total = 0.0;
 
-    for (var octave = 0u; octave < 3u; octave = octave + 1u) {
+    // Two octaves keep broad natural variation without overloading
+    // integrated GPUs when the rock fills a large part of the screen.
+    for (var octave = 0u; octave < 2u; octave = octave + 1u) {
         total += value_noise3(position) * amplitude;
-        position *= 2.03;
-        amplitude *= 0.5;
+        position *= 2.07;
+        amplitude *= 0.42;
     }
 
     return total;
@@ -1148,29 +1150,65 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var roughness = clamp(globals.material_params.y, 0.05, 1.0);
 
     if globals.material_params.x > 0.5 {
-        // Granite: broad mineral clouds, mid-frequency mottling and fine grains.
+        // Granite is made from several distinct mineral populations:
+        // fine quartz, warmer feldspar, and dark biotite/mica.
+        // Object-space 3D sampling keeps the pattern continuous over the rock.
         let p = input.local_position;
-        let broad = fbm(p * 1.75);
-        let mineral = fbm(p * 5.2 + vec3<f32>(4.1, 1.7, 8.3));
-        let grain = value_noise3(p * 24.0 + vec3<f32>(7.0, 2.0, 3.0));
 
-        // Reuse the fine-grain field for bright quartz and darker mica flecks.
-        let pale_mineral = smoothstep(0.72, 0.92, grain);
-        let dark_mineral = smoothstep(0.08, 0.23, grain);
+        // Low and medium frequencies form subtle mineral clouds rather than
+        // large smooth blobs.
+        let broad = fbm(p * 2.4 + vec3<f32>(1.7, 5.2, 3.1));
+        let mineral = fbm(p * 7.6 + vec3<f32>(8.3, 2.1, 6.4));
 
-        var granite = vec3<f32>(0.30, 0.305, 0.29);
-        granite += vec3<f32>(0.18, 0.18, 0.17) * (broad - 0.5);
-        granite += vec3<f32>(0.16, 0.155, 0.15) * (mineral - 0.5);
-        granite += vec3<f32>(0.065, 0.065, 0.06) * (grain - 0.5);
-        granite += vec3<f32>(0.19, 0.18, 0.16) * pale_mineral;
-        granite -= vec3<f32>(0.12, 0.125, 0.13) * dark_mineral;
+        // Independent, sharper fields keep the mineral grains visually distinct.
+        let quartz_field = value_noise3(
+            p * 34.0 + vec3<f32>(7.0, 2.0, 3.0)
+        );
+        let feldspar_field = value_noise3(
+            p * 46.0 + vec3<f32>(3.4, 9.1, 5.7)
+        );
+        let mica_field = value_noise3(
+            p * 58.0 + vec3<f32>(11.2, 4.6, 1.8)
+        );
+
+        // Tight thresholds create small mineral grains with soft, natural edges.
+        let quartz = smoothstep(0.77, 0.92, quartz_field);
+        let feldspar = smoothstep(0.72, 0.91, feldspar_field);
+        let mica = 1.0 - smoothstep(0.08, 0.23, mica_field);
+
+        var granite = vec3<f32>(0.315, 0.322, 0.315);
+        granite += vec3<f32>(0.19, 0.19, 0.18) * (broad - 0.5);
+        granite += vec3<f32>(0.14, 0.135, 0.125) * (mineral - 0.5);
+
+        // Feldspar gives the stone a restrained warm gray/brown component.
+        granite = mix(
+            granite,
+            vec3<f32>(0.48, 0.415, 0.355),
+            feldspar * 0.48
+        );
+
+        // Quartz grains are brighter and slightly cooler.
+        granite = mix(
+            granite,
+            vec3<f32>(0.68, 0.675, 0.64),
+            quartz * 0.66
+        );
+
+        // Dark biotite flecks provide contrast without looking like painted dots.
+        granite = mix(
+            granite,
+            vec3<f32>(0.105, 0.115, 0.12),
+            mica * 0.62
+        );
 
         surface_color = clamp(
             granite * globals.base_color.rgb,
-            vec3<f32>(0.12),
-            vec3<f32>(0.78)
+            vec3<f32>(0.09),
+            vec3<f32>(0.76)
         );
-        roughness = 0.94;
+
+        // Granite is a dry, mineral surface with almost no sharp reflection.
+        roughness = 0.97;
     }
 
     // Point light with distance attenuation.
