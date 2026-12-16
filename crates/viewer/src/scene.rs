@@ -1,4 +1,4 @@
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CubeColor {
@@ -37,12 +37,20 @@ impl CubeColor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimitiveMesh {
     Cube,
+    Rock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialKind {
+    Standard,
+    Granite,
 }
 
 #[derive(Clone, Debug)]
 pub struct SceneObject {
     pub name: String,
     pub mesh: PrimitiveMesh,
+    pub material: MaterialKind,
     pub transform: Mat4,
     pub color: CubeColor,
     pub visible: bool,
@@ -53,8 +61,20 @@ impl SceneObject {
         Self {
             name: name.into(),
             mesh: PrimitiveMesh::Cube,
+            material: MaterialKind::Standard,
             transform: Mat4::IDENTITY,
             color: CubeColor::Blue,
+            visible: true,
+        }
+    }
+
+    pub fn rock(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            mesh: PrimitiveMesh::Rock,
+            material: MaterialKind::Granite,
+            transform: Mat4::IDENTITY,
+            color: CubeColor::White,
             visible: true,
         }
     }
@@ -67,8 +87,16 @@ pub struct Scene {
 
 impl Scene {
     pub fn playground() -> Self {
+        let mut cube = SceneObject::cube("Cube");
+        cube.transform = Mat4::from_translation(Vec3::new(-1.45, -0.08, 0.0))
+            * Mat4::from_scale(Vec3::splat(0.78));
+
+        let mut rock = SceneObject::rock("Granitfelsen");
+        rock.transform = Mat4::from_translation(Vec3::new(1.35, -0.10, 0.0))
+            * Mat4::from_scale(Vec3::splat(1.12));
+
         Self {
-            objects: vec![SceneObject::cube("Cube")],
+            objects: vec![cube, rock],
         }
     }
 
